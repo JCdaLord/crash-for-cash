@@ -3,10 +3,13 @@
 Go on shift, get hit by moving traffic, and let your lawyer bill the driver.
 Story mode only. No game files changed, no voice lines.
 
-![The SueMe app](preview-app.png)
-![The cards on screen](preview-hud.png)
+![A paid claim, with Lou texting his approval](screenshots/payout.jpg)
 
-*Rendered previews, not in-game screenshots.*
+| Texts from Lou | Your claims |
+| --- | --- |
+| ![The Messages tab of the SueMe app](screenshots/app-messages.jpg) | ![The Claims tab of the SueMe app](screenshots/app-claims.jpg) |
+
+![Starting a shift](screenshots/on-shift.jpg)
 
 ## You need
 
