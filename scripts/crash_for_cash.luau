@@ -1,4 +1,4 @@
--- Crash for Cash 0.1.1
+-- Crash for Cash 0.1.2
 -- Go on shift, get hit by moving traffic, and bill the driver's insurance.
 -- Needs VISE 0.9.5+ and GTA VI 1.0.2.1, story mode. Changes no game files.
 -- Everything on screen is drawn with VISE's UI kit. The letters are the game's own
@@ -10,6 +10,8 @@
 
 -- SETTINGS -------------------------------------------------------------------
 local KEY_SHIFT = "F9" -- start / end a shift. Change it if another mod uses it.
+local PAD_SHIFT = { "LS", "RS" } -- the same on a controller: hold these together (LS + RS is L3 + R3). {} turns it off
+local PAD_HOLD = 0.5 -- seconds to hold them
 local HEAL_AFTER_CLAIM = true -- the clinic patches you up, so you can go again
 local MIN_CAR_SPEED = 3.0 -- metres per second; slower bumps do not count
 local HIT_RADIUS = 7.0 -- metres from you to the middle of the car
@@ -34,7 +36,7 @@ local RATE_TIME = 25 -- per second on the floor
 
 -- STATE ----------------------------------------------------------------------
 local found_kit, Draw = pcall(require, "ui_kit_draw")
-local VERSION = "0.1.1"
+local VERSION = "0.1.2"
 local ASSETS = "crash_for_cash_assets/"
 local EMPTY_HANDLE = string.rep("\0", 16)
 local GET_DRIVER = "0x8F49AC9944BF22DD" -- VEHICLE::GET_PED_IN_VEHICLE_SEAT
@@ -1278,6 +1280,27 @@ local function run_app()
     end
 end
 
+-- Starts or ends a shift from the controller. It is a hold, because the game uses
+-- the same buttons one at a time. Inside the app the buttons keep their own jobs.
+local combo_time = 0.0
+local combo_used = false -- one hold counts once
+local function watch_combo(dt)
+    local held = #PAD_SHIFT > 0 and app == nil
+    for _, button in ipairs(PAD_SHIFT) do
+        held = held and any_down(vise.input.pad_is_down, { button })
+    end
+    if not held then
+        combo_time = 0.0
+        combo_used = false
+        return
+    end
+    combo_time = combo_time + dt
+    if combo_time >= PAD_HOLD and not combo_used then
+        combo_used = true
+        set_shift(not on_shift)
+    end
+end
+
 -- EVERY TICK -----------------------------------------------------------------
 local size_at = 0.0
 local width, height = 1920, 1080
@@ -1316,6 +1339,7 @@ vise.on_tick(function(dt)
     guarded("the shift", play, dt)
     guarded("setup", set_up)
     guarded("the controller", watch_device)
+    guarded("the button combo", watch_combo, dt)
     guarded("texts", deliver_texts)
     if not guarded("the app", run_app) then
         close_app("error")
@@ -1359,4 +1383,4 @@ end
 if not found_kit then
     log("VISE's UI kit was not found in scripts/lib, so nothing is drawn: " .. tostring(Draw))
 end
-log("version " .. VERSION .. " ready, press " .. KEY_SHIFT .. " to start a shift")
+log("version " .. VERSION .. " ready, press " .. KEY_SHIFT .. (#PAD_SHIFT > 0 and " or hold " .. table.concat(PAD_SHIFT, " + ") or "") .. " to start a shift")

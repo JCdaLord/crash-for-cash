@@ -1,4 +1,4 @@
-# Crash for Cash 0.1.1
+# Crash for Cash 0.1.2
 
 Go on shift, get hit by moving traffic, and let your lawyer bill the driver.
 Story mode only. No game files changed, no voice lines.
@@ -25,7 +25,7 @@ Story mode only. No game files changed, no voice lines.
 3. Copy both of these into VISE's `scripts` folder (the one next to `vise.ini`, not `mods`):
    - `scripts/crash_for_cash.luau`
    - `scripts/crash_for_cash_assets` (the whole folder)
-4. Load a save. Start a shift with **F9**, or from the **SueMe** app on your phone.
+4. Load a save. Start a shift with **F9**, by holding **both sticks in** (L3 + R3) for half a second, or from the **SueMe** app on your phone.
 
 To uninstall, delete both. Lou's texts are kept in the mod's own file, so none are left in your save.
 
@@ -42,7 +42,7 @@ Your shift is paused during story missions, so its healing and payouts stay out 
 
 The small card after a hit shows the total. The full bill is in the app under Claims.
 
-The key, rates and limits are at the top of the script.
+The key, controller buttons, rates and limits are at the top of the script. For other buttons, change `PAD_SHIFT`, for example `{ "LB", "Y" }`. `{}` turns it off.
 
 ## If something goes wrong
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 (2026-12-21)
+
+- Start or end a shift from the controller: hold both sticks in (L3 + R3) for half a second.
+- The buttons and the hold time can be changed at the top of the script.
+
 ## 0.1.1 (2026-12-21)
 
 - Lou's picture now fills the frame on his text pop-ups, with its proper colors.
