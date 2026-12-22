@@ -50,7 +50,7 @@ Your shift is paused during story missions, so its healing and payouts stay out 
 
 The small card after a hit shows the total. The full bill is in the app under Claims.
 
-The key, controller buttons, rates and limits are at the top of the script. `LAUNCH_POWER = 0` brings back the game's own physics, and `MAX_COMBO = 1` turns the combo off. For other buttons, change `PAD_SHIFT`, for example `{ "LB", "Y" }`. `{}` turns it off.
+The key, controller buttons, rates and limits are at the top of the script. For the game's own physics, set `LAUNCH_POWER`, `AIR_STEER` and `MAX_BOUNCES` to 0. `MAX_COMBO = 1` turns the combo off. For other buttons, change `PAD_SHIFT`, for example `{ "LB", "Y" }`. `{}` turns it off.
 
 ## If something goes wrong
 
