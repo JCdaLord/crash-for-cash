@@ -1,4 +1,4 @@
-# Crash for Cash 0.1.0
+# Crash for Cash 0.1.1
 
 Go on shift, get hit by moving traffic, and let your lawyer bill the driver.
 Story mode only. No game files changed, no voice lines.

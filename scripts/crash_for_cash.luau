@@ -1,4 +1,4 @@
--- Crash for Cash 0.1.0
+-- Crash for Cash 0.1.1
 -- Go on shift, get hit by moving traffic, and bill the driver's insurance.
 -- Needs VISE 0.9.5+ and GTA VI 1.0.2.1, story mode. Changes no game files.
 -- Everything on screen is drawn with VISE's UI kit. The letters are the game's own
@@ -34,7 +34,7 @@ local RATE_TIME = 25 -- per second on the floor
 
 -- STATE ----------------------------------------------------------------------
 local found_kit, Draw = pcall(require, "ui_kit_draw")
-local VERSION = "0.1.0"
+local VERSION = "0.1.1"
 local ASSETS = "crash_for_cash_assets/"
 local EMPTY_HANDLE = string.rep("\0", 16)
 local GET_DRIVER = "0x8F49AC9944BF22DD" -- VEHICLE::GET_PED_IN_VEHICLE_SEAT

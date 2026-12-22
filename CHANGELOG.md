@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (2026-12-21)
+
+- Lou's picture now fills the frame on his text pop-ups, with its proper colors.
+- In-game screenshots in the README.
+
 ## 0.1.0 (2026-12-21)
 
 First release.
