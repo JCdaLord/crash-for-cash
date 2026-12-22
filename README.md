@@ -1,7 +1,10 @@
-# Crash for Cash 0.1.2
+# Crash for Cash 0.2.0
 
-Go on shift, get hit by moving traffic, and let your lawyer bill the driver.
+Go on shift, get hit by moving traffic, chain the hits, and let your lawyer bill the driver.
+For fans of Insurance Fraud in Saints Row.
 Story mode only. No game files changed, no voice lines.
+
+![An eight-hit combo in the middle of the road](screenshots/combo.jpg)
 
 ![A paid claim, with Lou texting his approval](screenshots/payout.jpg)
 
@@ -32,7 +35,12 @@ To uninstall, delete both. Lou's texts are kept in the mod's own file, so none a
 ## How to play
 
 - Get knocked down by a moving car with a driver. Parked cars and slow bumps do not count.
-- Speed, distance, height, injuries and time on the floor all raise the bill, up to $5,000.
+- Speed, distance, height, injuries and time on the floor all raise the bill, up to $5,000 before the combo.
+- **Combo:** every car, person, wall, hard landing, long flight and splash adds 0.25 to the multiplier, up to x5. After you stand up you have 2.5 seconds to get hit again and keep it.
+- **In the air:** steer with the left stick, or W A S D.
+- **On the ground:** bounce with A / Cross / Space to reach the next car. Every car that hits you gives you another bounce.
+- **Adrenaline:** hits fill the pink bar. When it is full, the next car throws you much further.
+- You are patched up between hits, but one very hard hit can still kill you.
 - You are healed after each claim. If you die, the claim is void.
 - Every claim raises suspicion, and claiming near an earlier spot raises it more. At the top, payouts stop for two minutes.
 
@@ -42,7 +50,7 @@ Your shift is paused during story missions, so its healing and payouts stay out 
 
 The small card after a hit shows the total. The full bill is in the app under Claims.
 
-The key, controller buttons, rates and limits are at the top of the script. For other buttons, change `PAD_SHIFT`, for example `{ "LB", "Y" }`. `{}` turns it off.
+The key, controller buttons, rates and limits are at the top of the script. `LAUNCH_POWER = 0` brings back the game's own physics, and `MAX_COMBO = 1` turns the combo off. For other buttons, change `PAD_SHIFT`, for example `{ "LB", "Y" }`. `{}` turns it off.
 
 ## If something goes wrong
 

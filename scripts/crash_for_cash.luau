@@ -1,4 +1,4 @@
--- Crash for Cash 0.1.2
+-- Crash for Cash 0.2.0
 -- Go on shift, get hit by moving traffic, and bill the driver's insurance.
 -- Needs VISE 0.9.5+ and GTA VI 1.0.2.1, story mode. Changes no game files.
 -- Everything on screen is drawn with VISE's UI kit. The letters are the game's own
@@ -15,7 +15,15 @@ local PAD_HOLD = 0.5 -- seconds to hold them
 local HEAL_AFTER_CLAIM = true -- the clinic patches you up, so you can go again
 local MIN_CAR_SPEED = 3.0 -- metres per second; slower bumps do not count
 local HIT_RADIUS = 7.0 -- metres from you to the middle of the car
-local MAX_PAYOUT = 5000
+local MAX_PAYOUT = 5000 -- before the combo
+local LAUNCH_POWER = 1.0 -- how hard cars throw you: 0 is the game's own physics, 2 is silly
+local AIR_STEER = 9.0 -- how well you steer while you fly. 0 turns it off
+local MAX_BOUNCES = 3 -- how many bounces you can save up. 0 turns them off
+local KEY_BOUNCE = "SPACE"
+local PAD_BOUNCE = "A"
+local COMBO_WINDOW = 2.5 -- seconds after you stand up to get hit again and keep the combo
+local COMBO_STEP = 0.25 -- what each hit after the first adds to the multiplier
+local MAX_COMBO = 5.0 -- the highest multiplier. 1 turns the combo off
 local SUSPICION_PER_CLAIM = 22
 local SUSPICION_SAME_SPOT = 15 -- extra when you claim near a recent claim
 local SAME_SPOT_RADIUS = 60.0 -- metres
@@ -29,14 +37,14 @@ local PROMPTS = "auto" -- or always "playstation", "xbox", "nintendo" or "keyboa
 -- What each thing on the bill is worth.
 local RATE_BASE = 150 -- ambulance
 local RATE_SPEED = 12 -- per mph the car was doing
-local RATE_DISTANCE = 40 -- per metre you were thrown
-local RATE_HEIGHT = 75 -- per metre of height
+local RATE_DISTANCE = 20 -- per metre you were thrown
+local RATE_HEIGHT = 50 -- per metre of height
 local RATE_INJURY = 6 -- per percent of health lost
 local RATE_TIME = 25 -- per second on the floor
 
 -- STATE ----------------------------------------------------------------------
 local found_kit, Draw = pcall(require, "ui_kit_draw")
-local VERSION = "0.1.2"
+local VERSION = "0.2.0"
 local ASSETS = "crash_for_cash_assets/"
 local EMPTY_HANDLE = string.rep("\0", 16)
 local GET_DRIVER = "0x8F49AC9944BF22DD" -- VEHICLE::GET_PED_IN_VEHICLE_SEAT
@@ -83,6 +91,21 @@ local PAID_LINES = {
     "The driver is crying. That's good for us.",
     "Walk it off. No, wait. Do NOT walk it off.",
     "I showed the photos to a judge. He had to sit down.",
+    "Whiplash, shiplash, I'm billing for both.",
+    "I told them you had a promising ballet career.",
+    "Say it with me: I have never felt pain like this.",
+    "Your spine called. I'm representing it separately.",
+    "The jury will love you. Try to drool a little.",
+}
+local COMBO_LINES = { -- for a combo of 5 hits or more
+    "I lost count of the cars. I'm suing all of them.",
+    "They hit you, then the ground hit you. We'll sue the ground.",
+    "Physics is a witness now, and it's on our side.",
+    "You bounced. I've never billed for bouncing before. I do now.",
+    "One client, one street, that many defendants. I'm crying.",
+    "I'm naming the new boat after your pelvis.",
+    "The doctor asked which bone broke. I said 'pick one'.",
+    "Somebody set that to music. We're suing them too.",
 }
 local WARN_LINE = "They're asking questions. Try a different street."
 local CAUGHT_LINE = "They have video. Lie low, and you never met me."
@@ -134,16 +157,16 @@ local function distance(ax, ay, az, bx, by, bz)
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
--- The game's own list of vehicles around you (up to 32).
+-- The game's own list of vehicles or people around you (up to 32).
 -- VEHICLE::GET_CLOSEST_VEHICLE is avoided on purpose: other modders report that
 -- it crashed their game. The list must be copied in the same tick.
-local function nearby_vehicles(player)
+local function read_nearby(name, signature, player, ...)
     local out = buffer.create(64)
-    local ok = pcall(vise.native.call, "PED::GET_PED_NEARBY_VEHICLES", "h,buf->", player, out)
+    local ok = pcall(vise.native.call, name, signature, player, out, ...)
     if not ok then
-        if not warned.nearby then
-            warned.nearby = true
-            log("the nearby vehicle list is not available")
+        if not warned[name] then
+            warned[name] = true
+            log(name .. " is not available")
         end
         return {}
     end
@@ -170,21 +193,32 @@ local function nearby_vehicles(player)
     return list
 end
 
+local function nearby_vehicles(player)
+    return read_nearby("PED::GET_PED_NEARBY_VEHICLES", "h,buf->", player)
+end
+
 -- Remembers how fast each close, driven car was going. A car slows down when it
 -- hits you, so the fastest speed of the last moment is the one that counts.
+-- Returns every car that is close, moving or not.
 local function watch_traffic(player, x, y, z)
+    local close = {}
     for _, car in ipairs(nearby_vehicles(player)) do
         if valid(car) then
             local cx, cy, cz = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", car, true)
             if cx ~= nil then
                 local away = distance(x, y, z, cx, cy, cz)
                 if away <= HIT_RADIUS then
+                    table.insert(close, car)
                     local speed = call("ENTITY::GET_ENTITY_SPEED", "h->f32", car) or 0
                     local driver = call(GET_DRIVER, "h,i32->h", car, -1)
                     if speed >= MIN_CAR_SPEED and valid(driver) and driver ~= player then
                         local known = recent[car]
                         if known == nil or speed >= known.speed then
-                            recent[car] = { speed = speed, away = away, seen = clock }
+                            local vx, vy = call("ENTITY::GET_ENTITY_VELOCITY", "h,i32->v3", car, -1)
+                            recent[car] = {
+                                car = car, speed = speed, away = away, seen = clock,
+                                vx = vx or 0, vy = vy or 0, x = cx, y = cy,
+                            }
                         else
                             known.away = away
                         end
@@ -198,6 +232,7 @@ local function watch_traffic(player, x, y, z)
             recent[car] = nil
         end
     end
+    return close
 end
 
 -- For the log: why a fall did not count.
@@ -227,9 +262,224 @@ local function closest_threat()
     return found
 end
 
+-- COMBO AND PHYSICS ----------------------------------------------------------
+-- Every new thing you hit before you are back on your feet raises the multiplier.
+local stunt = {
+    adrenaline = 0.0, -- 0 to 1. Full: the next car throws you much further
+    best = vise.storage.get("best_combo") or 0,
+    line = 0,
+    last_name = "",
+}
+stunt.names = {
+    car = { "Rear-ended", "Hood ornament", "Speed bump", "Roadkill", "Windshield kiss", "Bumper sticker",
+        "Uninsured motorist", "Hit and stay", "Grille marks", "Right of way" },
+    parked = { "Parked car", "Dented a parked car", "Car alarm", "Bad parking", "Free bodywork" },
+    ped = { "Bowling", "Witness hit", "Group therapy", "Personal space", "Sorry, ma'am", "Shared injury" },
+    wall = { "Splat", "Wall inspection", "Architecture", "Hard stop", "Load-bearing face" },
+    floor = { "Face plant", "Pavement tasting", "Teeth optional", "Asphalt facial", "Hip replacement" },
+    air = { "Frequent flyer", "Hang time", "No parachute", "Cleared for takeoff", "Bird strike" },
+    water = { "Splash landing", "Wet settlement", "Free baptism" },
+    adrenaline = { "ADRENALINE!", "CAN'T FEEL MY LEGS!", "WORTH IT!" },
+}
+stunt.LIMITS = { wall = 3, floor = 3, air = 3, water = 1 } -- per claim, so stairs do not make you rich
+
+function stunt.name(kind)
+    local list = stunt.names[kind]
+    local name = list[math.random(1, #list)]
+    if name == stunt.last_name then
+        name = list[math.random(1, #list)]
+    end
+    stunt.last_name = name
+    return name
+end
+
+function stunt.multiplier()
+    return math.max(1, math.min(MAX_COMBO, 1 + (tumble.hits - 1) * COMBO_STEP))
+end
+
+function stunt.hit(kind)
+    local count = (tumble.kinds[kind] or 0) + 1
+    if stunt.LIMITS[kind] ~= nil and count > stunt.LIMITS[kind] then
+        return
+    end
+    tumble.kinds[kind] = count
+    tumble.hits = tumble.hits + 1
+    tumble.name = stunt.name(kind)
+    tumble.name_at = clock
+    stunt.adrenaline = math.min(1, stunt.adrenaline + 0.15)
+end
+
+function stunt.push(player, vx, vy, vz)
+    call("ENTITY::SET_ENTITY_VELOCITY", "h,v3->", player, vx, vy, vz)
+    tumble.velocity = nil -- our own push is not a hit
+end
+
+-- Throws you the way the car was going, and up. Never slower than the game did.
+function stunt.launch(player, threat, x, y, full)
+    if LAUNCH_POWER <= 0 then
+        return
+    end
+    local dx, dy = threat.vx, threat.vy
+    local length = math.sqrt(dx * dx + dy * dy)
+    if length < 1 then
+        dx, dy = x - threat.x, y - threat.y
+        length = math.sqrt(dx * dx + dy * dy)
+    end
+    if length < 0.01 then
+        return
+    end
+    dx, dy = dx / length, dy / length
+    local power = LAUNCH_POWER
+    if full then
+        power = power * 1.6
+        stunt.adrenaline = 0.0
+        tumble.name, tumble.name_at = stunt.name("adrenaline"), clock
+    end
+    local vx, vy, vz = call("ENTITY::GET_ENTITY_VELOCITY", "h,i32->v3", player, -1)
+    vx, vy, vz = vx or 0, vy or 0, vz or 0
+    local side = math.max(vx * dx + vy * dy, math.min(30, threat.speed * 0.9 * power))
+    local up = math.max(vz, math.min(14, (4 + threat.speed * 0.3) * power))
+    call("PED::_BLOCK_PED_GETUP_FOR_TIME", "h,i32->", player, 1200)
+    stunt.push(player, dx * side, dy * side, up)
+    log(string.format("launched: %.1f m/s forward and %.1f up, the game had %.1f %.1f %.1f", side, up, vx, vy, vz))
+end
+
+-- Where the left stick (or W A S D) points on the ground, as the camera sees it.
+function stunt.stick()
+    local function read(axis, more, less)
+        local ok, value = pcall(vise.input.pad_axis, axis)
+        value = ok and type(value) == "number" and value or 0
+        local up, a = pcall(vise.input.is_down, more)
+        local down, b = pcall(vise.input.is_down, less)
+        return math.max(-1, math.min(1, value + (up and a and 1 or 0) - (down and b and 1 or 0)))
+    end
+    local right, ahead = read("LX", "D", "A"), read("LY", "W", "S")
+    if math.abs(right) + math.abs(ahead) < 0.2 then
+        return 0, 0
+    end
+    local _, _, turn = call("CAMERA::GET_GAMEPLAY_CAM_ROT", "i32->v3", 2) -- radians
+    if turn == nil then
+        return 0, 0
+    end
+    local s, c = math.sin(turn), math.cos(turn)
+    return -s * ahead + c * right, c * ahead + s * right
+end
+
+function stunt.bounce_pressed()
+    local ok, down = pcall(vise.input.pad_just_pressed, PAD_BOUNCE)
+    local ok2, key = pcall(vise.input.just_pressed, KEY_BOUNCE)
+    return (ok and down == true) or (ok2 and key == true)
+end
+
+function stunt.steer(player, dt, vx, vy, vz)
+    if tumble.high > 1.2 then
+        -- In small steps instead of every frame, so the limbs keep flailing.
+        tumble.steer = tumble.steer + dt
+        if AIR_STEER <= 0 or tumble.steer < 0.12 then
+            return
+        end
+        local dx, dy = stunt.stick()
+        local step = AIR_STEER * math.min(tumble.steer, 0.25)
+        tumble.steer = 0
+        if dx == 0 and dy == 0 then
+            return
+        end
+        local nx, ny = vx + dx * step, vy + dy * step
+        local before, after = math.sqrt(vx * vx + vy * vy), math.sqrt(nx * nx + ny * ny)
+        local limit = math.max(16, before)
+        if after > limit then
+            nx, ny = nx * limit / after, ny * limit / after
+        end
+        stunt.push(player, nx, ny, vz)
+    elseif tumble.pressed and tumble.bounces > 0 and clock - tumble.bounced > 0.4 then
+        local dx, dy = stunt.stick()
+        tumble.bounces = tumble.bounces - 1
+        tumble.bounced = clock
+        call("PED::_BLOCK_PED_GETUP_FOR_TIME", "h,i32->", player, 1200)
+        stunt.push(player, vx * 0.6 + dx * 6, vy * 0.6 + dy * 6, 7)
+    end
+end
+
+function stunt.hit_by(player, threat, x, y)
+    local full = stunt.adrenaline >= 1 -- filled by an earlier hit, not by this one
+    stunt.hit("car")
+    tumble.bounces = math.min(MAX_BOUNCES, tumble.bounces + 1)
+    tumble.speed = math.max(tumble.speed, threat.speed)
+    tumble.touched[threat.car] = clock
+    stunt.launch(player, threat, x, y, full)
+end
+
+-- One tick on the floor or in the air: what did you just hit?
+function stunt.fly(player, x, y, z, dt)
+    local vx, vy, vz = call("ENTITY::GET_ENTITY_VELOCITY", "h,i32->v3", player, -1)
+    if vx == nil then
+        return
+    end
+    local speed = math.sqrt(vx * vx + vy * vy + vz * vz)
+    tumble.high = call("ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND", "h,b->f32", player, false) or 0
+    if tumble.high > 1.5 then
+        tumble.air = tumble.air + dt
+        if tumble.air >= tumble.next_air then
+            tumble.next_air = tumble.next_air + 1.0
+            stunt.hit("air")
+        end
+    else
+        tumble.air, tumble.next_air = 0.0, 1.0
+    end
+
+    for _, car in ipairs(watch_traffic(player, x, y, z)) do
+        if call("ENTITY::IS_ENTITY_TOUCHING_ENTITY", "h,h->b", player, car) == true then
+            local fresh = clock - (tumble.touched[car] or -10) > 1.0
+            tumble.touched[car] = clock
+            if fresh then
+                tumble.contact = clock
+            end
+            if fresh and recent[car] ~= nil then
+                stunt.hit_by(player, recent[car], x, y)
+                return
+            elseif fresh and speed > 3 then
+                stunt.hit("parked")
+            end
+        end
+    end
+    if speed > 3 then
+        for _, ped in ipairs(read_nearby("PED::GET_PED_NEARBY_PEDS", "h,buf,i32->", player, -1)) do
+            if ped ~= player and tumble.touched[ped] == nil and valid(ped)
+                and call("ENTITY::IS_ENTITY_TOUCHING_ENTITY", "h,h->b", player, ped) == true then
+                tumble.touched[ped] = clock
+                tumble.contact = clock
+                stunt.hit("ped")
+            end
+        end
+    end
+    -- Losing a lot of speed at once, just after no new car or person: ground or wall.
+    local before = tumble.velocity
+    tumble.velocity = { vx, vy, vz }
+    if before ~= nil and clock - tumble.contact > 0.25 and clock - tumble.slammed > 0.8 then
+        local flat = math.sqrt((vx - before[1]) ^ 2 + (vy - before[2]) ^ 2)
+        if vz - before[3] > 7 then
+            tumble.slammed = clock
+            stunt.hit("floor")
+        elseif flat > 7 then
+            tumble.slammed = clock
+            stunt.hit("wall")
+        end
+    end
+    if tumble.kinds.water == nil and call("ENTITY::IS_ENTITY_IN_WATER", "h->b", player) == true then
+        stunt.hit("water")
+    end
+    stunt.steer(player, dt, vx, vy, vz)
+end
+
 -- CLAIMS ---------------------------------------------------------------------
 local function grade(amount)
-    if amount >= 4000 then
+    if amount >= 18000 then
+        return "ACT OF GOD"
+    elseif amount >= 10000 then
+        return "HUMAN PINBALL"
+    elseif amount >= 6000 then
+        return "ORGAN SHUFFLE"
+    elseif amount >= 4000 then
         return "MEDICAL MIRACLE"
     elseif amount >= 2500 then
         return "FULL BODY CAST"
@@ -282,6 +532,11 @@ local function file_claim(crash)
         table.insert(rows, { "Policy limit", MAX_PAYOUT - sum })
         sum = MAX_PAYOUT
     end
+    if crash.multiplier > 1 then
+        local bonus = math.floor(sum * (crash.multiplier - 1))
+        table.insert(rows, { string.format("Combo x%.2f, %.0f hits", crash.multiplier, crash.hits), bonus })
+        sum = sum + bonus
+    end
 
     if clock < frozen_until then
         lawyer(DENIED_LINE, 1.0)
@@ -308,12 +563,19 @@ local function file_claim(crash)
         return
     end
 
+    local record = crash.hits > math.max(1, stunt.best)
+    if record then
+        stunt.best = crash.hits
+        vise.storage.set("best_combo", stunt.best)
+    end
     claim_count = claim_count + 1
     receipt = {
         total = sum,
         grade = grade(sum),
         status = "Processing",
-        summary = string.format("Hit at %.0f mph, thrown %.0f m", mph, crash.thrown),
+        summary = record and string.format("%.0f hits, best combo yet", crash.hits)
+            or crash.hits > 1 and string.format("%.0f hits, x%.2f combo", crash.hits, crash.multiplier)
+            or string.format("Hit at %.0f mph, thrown %.0f m", mph, crash.thrown),
         shown = clock,
     }
     receipt_until = clock + 7.0
@@ -339,6 +601,9 @@ local function file_claim(crash)
     pending = { amount = sum + unpaid, next_try = clock, tries = 0 }
     if suspicion >= 65 then
         lawyer(WARN_LINE, 3.0)
+    elseif crash.hits >= 5 then
+        stunt.line = stunt.line % #COMBO_LINES + 1
+        lawyer(COMBO_LINES[stunt.line], 3.0)
     else
         line_index = line_index % #PAID_LINES + 1
         lawyer(PAID_LINES[line_index], 3.0)
@@ -395,27 +660,49 @@ local function set_shift(on)
     end
 end
 
-local function start_tumble(threat, x, y, z, health)
+local function start_tumble(player, threat, x, y, z, health)
     tumble = {
         x = x,
         y = y,
         z = z,
+        from_x = x, -- where this part of the fall began
+        from_y = y,
+        last = { x, y, z },
         speed = threat.speed,
         started = clock,
         last_down = clock,
+        floor = 0.0,
         thrown = 0.0,
+        thrown_before = 0.0,
         top = z,
         health = last_health or health or 0,
-        lowest = health or 0,
+        lost = 0,
+        max_health = call("ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", player) or 0,
+        hits = 1,
+        kinds = {},
+        touched = { [threat.car] = clock },
+        bounces = math.min(1, MAX_BOUNCES),
+        bounced = clock,
+        slammed = clock - 1, -- the last time you hit the ground or a wall
+        contact = clock, -- the last time you met someone or something new
+        high = 0.0,
+        air = 0.0,
+        next_air = 1.0,
+        steer = 0.0,
+        name = stunt.name("car"),
+        name_at = clock,
     }
+    local full = stunt.adrenaline >= 1
+    stunt.adrenaline = math.min(1, stunt.adrenaline + 0.15)
     log(string.format("hit by a car doing %.1f m/s, %.1f m away", threat.speed, threat.away))
+    stunt.launch(player, threat, x, y, full)
 end
 
 local function finish_tumble(player)
-    local max_health = call("ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", player) or 0
+    local max_health = tumble.max_health
     local injury = 0
     if max_health > 0 then
-        injury = math.max(0, math.min(100, (tumble.health - tumble.lowest) / max_health * 100))
+        injury = math.max(0, math.min(100, tumble.lost / max_health * 100))
     end
     local crash = {
         x = tumble.x,
@@ -425,16 +712,65 @@ local function finish_tumble(player)
         thrown = tumble.thrown,
         height = math.max(0, tumble.top - tumble.z),
         injury = injury,
-        time = tumble.last_down - tumble.started,
+        time = math.min(20, tumble.floor),
+        hits = tumble.hits,
+        multiplier = stunt.multiplier(),
     }
     tumble = nil
     recent = {}
-    log(string.format("thrown %.1f m, height %.1f m, injury %.0f%%, floor %.1f s",
-        crash.thrown, crash.height, crash.injury, crash.time))
+    log(string.format("thrown %.1f m, height %.1f m, injury %.0f%%, floor %.1f s, %.0f hits, x%.2f",
+        crash.thrown, crash.height, crash.injury, crash.time, crash.hits, crash.multiplier))
     file_claim(crash)
     if HEAL_AFTER_CLAIM and max_health > 0 then
         call("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", player, max_health, EMPTY_HANDLE, false, false)
     end
+end
+
+-- One tick of a crash. Returns true when it is over.
+local function measure_tumble(player, x, y, z, health, down, in_car, dt)
+    local last = tumble.last
+    if distance(x, y, z, last[1], last[2], last[3]) > 40 then
+        tumble = nil -- a teleport or a mission moved you
+        log("claim dropped, moved too far")
+        return true
+    end
+    tumble.last = { x, y, z }
+    if health ~= nil then
+        tumble.lost = tumble.lost + math.max(0, tumble.health - health)
+        tumble.health = health
+        -- Kept alive between hits, or the second car would always be the last.
+        if HEAL_AFTER_CLAIM and down and health > 0 and health < tumble.max_health * 0.6 then
+            call("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", player, tumble.max_health, EMPTY_HANDLE, false, false)
+        end
+    end
+    tumble.pressed = stunt.bounce_pressed()
+    if down then
+        if not was_down then -- hit again after standing up: the combo goes on
+            tumble.from_x, tumble.from_y = x, y
+            tumble.thrown_before = tumble.thrown
+            watch_traffic(player, x, y, z)
+            local threat = closest_threat()
+            if threat ~= nil then
+                stunt.hit_by(player, threat, x, y)
+            end
+        end
+        tumble.last_down = clock
+        tumble.floor = tumble.floor + dt
+        tumble.top = math.max(tumble.top, z)
+        tumble.thrown = math.max(tumble.thrown,
+            tumble.thrown_before + distance(x, y, 0, tumble.from_x, tumble.from_y, 0))
+        stunt.fly(player, x, y, z, dt)
+    else
+        tumble.velocity = nil
+        watch_traffic(player, x, y, z)
+    end
+    local age = clock - tumble.started
+    local window = MAX_COMBO > 1 and COMBO_WINDOW or 0.7
+    if in_car or clock - tumble.last_down > window or age > 60 then
+        finish_tumble(player)
+        return true
+    end
+    return false
 end
 
 -- Missions pause the shift, so its healing and payouts never get in their way.
@@ -462,6 +798,9 @@ local function play(dt)
     end
 
     suspicion = math.max(0, suspicion - SUSPICION_DECAY * dt)
+    if tumble == nil and stunt.adrenaline < 1 then
+        stunt.adrenaline = math.max(0, stunt.adrenaline - 0.01 * dt)
+    end
     pay()
     if not on_shift then
         return
@@ -498,30 +837,19 @@ local function play(dt)
     local health = call("ENTITY::GET_ENTITY_HEALTH", "h->i32", player)
     local down = call("PED::IS_PED_RAGDOLL", "h->b", player) == true
 
+    local in_car = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", player, false, true, false) == true
     if tumble ~= nil then
-        tumble.thrown = math.max(tumble.thrown, distance(x, y, 0, tumble.x, tumble.y, 0))
-        tumble.top = math.max(tumble.top, z)
-        if health ~= nil then
-            tumble.lowest = math.min(tumble.lowest, health)
-        end
-        if down then
-            tumble.last_down = clock
-        end
-        if tumble.thrown > 150 then
-            tumble = nil -- a teleport or a mission moved you
-            log("claim dropped, moved too far")
-        elseif clock - tumble.last_down > 0.7 or clock - tumble.started > 15 then
-            finish_tumble(player)
+        if measure_tumble(player, x, y, z, health, down, in_car, dt) then
             health = nil
         end
-    elseif call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", player, false, true, false) == true then
+    elseif in_car then
         recent = {}
     else
         watch_traffic(player, x, y, z)
         if down and not was_down then
             local threat = closest_threat()
             if threat ~= nil then
-                start_tumble(threat, x, y, z, health)
+                start_tumble(player, threat, x, y, z, health)
             else
                 log("fell over, but no moving car was close: " .. nearest_car(player, x, y, z))
             end
@@ -700,10 +1028,10 @@ local PAD_BUTTONS = {
 local KEYS = { "W", "A", "S", "D", "UP", "DOWN", "LEFT", "RIGHT", "ENTER", "BACKSPACE", "SPACE" }
 -- What to press for each action, for each kind of controller.
 local PROMPT_NAMES = {
-    playstation = { accept = "cross", back = "circle", tabs = "dpad", switch = "triangle" },
-    xbox = { accept = "a", back = "b", tabs = "dpad", switch = "y" },
-    nintendo = { accept = "b", back = "a", tabs = "dpad", switch = "x" }, -- same places, other letters
-    keyboard = { accept = "Enter", back = "Backspace", tabs = "< >" },
+    playstation = { bounce = "cross", accept = "cross", back = "circle", tabs = "dpad", switch = "triangle" },
+    xbox = { bounce = "a", accept = "a", back = "b", tabs = "dpad", switch = "y" },
+    nintendo = { bounce = "b", accept = "b", back = "a", tabs = "dpad", switch = "x" }, -- same places, other letters
+    keyboard = { bounce = "Space", accept = "Enter", back = "Backspace", tabs = "< >" },
 }
 
 -- Some runners only say "a controller". An unknown one starts as Xbox, and the
@@ -817,7 +1145,8 @@ local function draw_shift(x, y)
         words("No claims during missions", x + pad, y + 54, 23, SOFT)
         return
     end
-    words("ON SHIFT", x + pad, y + 13, 36, WHITE, { face = "condensed" })
+    local ready = stunt.adrenaline >= 1
+    words(ready and "ADRENALINE FULL" or "ON SHIFT", x + pad, y + 13, 36, ready and PINK or WHITE, { face = "condensed" })
     words(money(shift_total), x + w - pad, y + 13, 36, WHITE, { face = "condensed", align = "right" })
     local label, value, level = suspicion_words()
     words(label, x + pad, y + 54, 23, SOFT)
@@ -825,12 +1154,39 @@ local function draw_shift(x, y)
     bar(x, y + h - 5, w, 5, level)
 end
 
+-- While you are flying: the multiplier, what you hit last, and what you can do.
+local function draw_combo(x, y)
+    local w, h, pad = HUD_WIDTH, 134, 20
+    panel(x, y, w, h)
+    local fresh = clock - tumble.name_at < 0.35
+    local hits = string.format("%.0f HIT%s", tumble.hits, tumble.hits == 1 and "" or "S")
+    words(hits, x + pad, y + 15, 38, WHITE, { face = "condensed" })
+    words(string.format("X%.2f", stunt.multiplier()), x + w - pad, y + 15, 38, PINK, { face = "condensed", align = "right" })
+    words(tumble.name, x + pad, y + 60, 23, fresh and PINK or WHITE, { max_width = w - pad * 2 })
+    local standing = clock - tumble.last_down
+    if standing > 0.1 then
+        words("Get hit again to keep it going", x + pad, y + 92, 23, SOFT)
+        bar(x, y + h - 5, w, 5, math.max(0, 1 - standing / COMBO_WINDOW))
+        return
+    end
+    if tumble.high > 1.2 and AIR_STEER > 0 then
+        words("Steer with " .. (prompt_style() == "keyboard" and "W A S D" or "the left stick"), x + pad, y + 92, 23, SOFT)
+    elseif tumble.bounces > 0 then
+        prompt(x + pad, y + 83, "bounce", string.format("BOUNCE X%.0f", tumble.bounces))
+    else
+        words("Hit a car for another bounce", x + pad, y + 92, 23, SOFT)
+    end
+    bar(x, y + h - 5, w, 5, stunt.adrenaline)
+end
+
 local function draw_hud(phone_is_open)
     origin_x, origin_y, zoom = 0, 0, 1
     if phone_is_open or call("CAMERA::IS_SCREEN_FADED_OUT", "->b") == true then
         return
     end
-    if receipt ~= nil and clock < receipt_until then
+    if tumble ~= nil then
+        draw_combo(HUD_X, HUD_Y)
+    elseif receipt ~= nil and clock < receipt_until then
         draw_receipt(HUD_X, HUD_Y)
     elseif on_shift then
         draw_shift(HUD_X, HUD_Y)
